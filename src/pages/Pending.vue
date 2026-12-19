@@ -6,7 +6,7 @@ import { useSettingStore } from "@/stores/setting";
 import { usePendingStore } from "@/stores/pending";
 import { useDownloadLauncher } from "@/composables/useDownloadLauncher";
 import { useI18n } from "vue-i18n";
-import type { VideoInfo } from "@/types";
+import type { BulkPendingPreset, VideoInfo } from "@/types";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -87,6 +87,82 @@ const estimatedSizeText = computed(() => {
 });
 
 const dirCardRef = ref<HTMLElement | null>(null);
+const downloadingAll = ref(false);
+const bulkPreset = reactive<BulkPendingPreset>({
+  downloadMode: settingStore.defaultDownloadMode,
+  maxHeight: 0,
+  embedSubs: settingStore.defaultEmbedSubs,
+  embedThumbnail: settingStore.defaultEmbedThumbnail,
+  embedMetadata: settingStore.defaultEmbedMetadata,
+  sponsorblockRemove: settingStore.defaultSponsorblockRemove,
+  extractAudio: settingStore.defaultExtractAudio,
+  audioConvertFormat: settingStore.defaultAudioConvertFormat,
+  remuxFormat: settingStore.defaultRemuxFormat,
+});
+
+const bulkModeOptions = computed(() => [
+  { label: t("common.default"), value: "default" },
+  { label: t("detail.videoOnly"), value: "video" },
+  { label: t("detail.audioOnly"), value: "audio" },
+]);
+
+const bulkQualityOptions = computed(() => [
+  { label: t("pending.maxQualityKeep"), value: 0 },
+  { label: "2160p", value: 2160 },
+  { label: "1440p", value: 1440 },
+  { label: "1080p", value: 1080 },
+  { label: "720p", value: 720 },
+  { label: "480p", value: 480 },
+]);
+
+const handleApplyPresetToAll = () => {
+  pendingStore.applyPresetToAll({ ...bulkPreset });
+  window.$message.success(t("pending.appliedToAll", { count: pendingStore.items.length }));
+};
+
+const handleDownloadAll = async () => {
+  if (pendingStore.items.length === 0 || downloadingAll.value) return;
+  downloadingAll.value = true;
+  const snapshot = [...pendingStore.items];
+  const launchedIds: string[] = [];
+  let failedCount = 0;
+
+  try {
+    for (const item of snapshot) {
+      if (item.isPlaylist && item.selectedPlaylistItems.length === 0) {
+        failedCount += 1;
+        continue;
+      }
+      const result = await launchDownload(item);
+      if (result === "missing-directory") {
+        dirCardRef.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+        break;
+      }
+      if (result === "missing-ffmpeg") {
+        break;
+      }
+      if (result === "started" || result === "queued") {
+        launchedIds.push(item.id);
+      } else {
+        failedCount += 1;
+      }
+    }
+  } finally {
+    downloadingAll.value = false;
+  }
+
+  pendingStore.removeMany(launchedIds);
+  if (launchedIds.length > 0) {
+    if (failedCount > 0) {
+      window.$message.warning(
+        t("pending.downloadAllPartial", { queued: launchedIds.length, failed: failedCount }),
+      );
+    } else {
+      window.$message.success(t("pending.downloadAllSuccess", { count: launchedIds.length }));
+    }
+    router.push({ name: "downloads" });
+  }
+};
 
 const tabLabel = (title: string): string => {
   if (!title) return t("detail.unknownVideo");
@@ -159,6 +235,70 @@ const handleDownload = async () => {
           display-directive="show"
         />
       </n-tabs>
+
+      <n-card v-if="pendingStore.items.length > 1" size="small" class="section-card bulk-card">
+        <n-flex vertical :size="10">
+          <n-flex align="center" justify="space-between" wrap :size="8">
+            <n-text strong style="font-size: 13px">
+              {{ $t("pending.bulkBarTitle", { count: pendingStore.items.length }) }}
+            </n-text>
+            <n-flex :size="8" wrap>
+              <n-button
+                size="small"
+                quaternary
+                type="error"
+                :disabled="downloadingAll"
+                @click="pendingStore.clear()"
+              >
+                {{ $t("pending.clearAll") }}
+              </n-button>
+              <n-button
+                size="small"
+                type="primary"
+                strong
+                :loading="downloadingAll"
+                @click="handleDownloadAll"
+              >
+                <template #icon>
+                  <n-icon><icon-mdi-download /></n-icon>
+                </template>
+                {{ $t("pending.downloadAll", { count: pendingStore.items.length }) }}
+              </n-button>
+            </n-flex>
+          </n-flex>
+
+          <n-flex align="center" wrap :size="10">
+            <n-select
+              v-model:value="bulkPreset.downloadMode"
+              :options="bulkModeOptions"
+              size="tiny"
+              style="width: 120px"
+            />
+            <n-select
+              v-if="bulkPreset.downloadMode !== 'audio'"
+              v-model:value="bulkPreset.maxHeight"
+              :options="bulkQualityOptions"
+              size="tiny"
+              style="width: 120px"
+            />
+            <n-checkbox v-model:checked="bulkPreset.embedSubs" size="small">
+              {{ $t("detail.embedSubs") }}
+            </n-checkbox>
+            <n-checkbox v-model:checked="bulkPreset.embedThumbnail" size="small">
+              {{ $t("detail.embedThumbnail") }}
+            </n-checkbox>
+            <n-checkbox v-model:checked="bulkPreset.embedMetadata" size="small">
+              {{ $t("detail.embedMetadata") }}
+            </n-checkbox>
+            <n-checkbox v-model:checked="bulkPreset.sponsorblockRemove" size="small">
+              {{ $t("detail.skipSponsor") }}
+            </n-checkbox>
+            <n-button size="tiny" secondary type="info" @click="handleApplyPresetToAll">
+              {{ $t("pending.applyToAll") }}
+            </n-button>
+          </n-flex>
+        </n-flex>
+      </n-card>
 
       <div v-if="activeItem" :key="activeItem.id" class="pending-content">
         <n-flex :size="8" align="center" :wrap="false" style="margin-bottom: 16px">

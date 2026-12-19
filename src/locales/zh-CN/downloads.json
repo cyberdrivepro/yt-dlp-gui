@@ -66,7 +66,15 @@
   },
   "pending": {
     "empty": "暂无待下载项目",
-    "goParse": "去解析视频"
+    "goParse": "去解析视频",
+    "bulkBarTitle": "批量预设与操作 ({count} 项)",
+    "applyToAll": "应用到全部",
+    "appliedToAll": "已将预设应用到 {count} 个待下载项",
+    "downloadAll": "全部开始下载 ({count})",
+    "downloadAllSuccess": "已将 {count} 个项目加入下载队列",
+    "downloadAllPartial": "已入队 {queued} 项，{failed} 项失败或跳过",
+    "clearAll": "清空全部",
+    "maxQualityKeep": "保持当前"
   },
   "detail": {
     "videoLink": "视频链接",

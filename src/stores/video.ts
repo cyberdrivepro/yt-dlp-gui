@@ -33,7 +33,8 @@ const aggregateSubtitleMap = (
  * 负责调用 yt-dlp 解析远程 URL 媒体信息（单视频/播放列表、可用音视频格式、字幕等）。
  */
 export const useVideoStore = defineStore("video", () => {
-  const fetching = ref(false);
+  const activeFetchCount = ref(0);
+  const fetching = computed(() => activeFetchCount.value > 0);
 
   /**
    * 根据当前全局设置解析并获取有效的 Cookie 传入参数
@@ -68,10 +69,15 @@ export const useVideoStore = defineStore("video", () => {
    */
   const fetchVideoInfo = async (
     targetUrl: string,
-    options: { silent?: boolean; customArgs?: string; fastPlaylist?: boolean } = {},
+    options: {
+      silent?: boolean;
+      customArgs?: string;
+      fastPlaylist?: boolean;
+      onError?: (message: string) => void;
+    } = {},
   ): Promise<FetchedVideoData | null> => {
     const settingStore = useSettingStore();
-    fetching.value = true;
+    activeFetchCount.value += 1;
     try {
       const { cookieFile, cookieBrowser } = await getCookieArgs();
       const { info, playlistIncomplete } = await invoke<{
@@ -159,21 +165,24 @@ export const useVideoStore = defineStore("video", () => {
     } catch (e: unknown) {
       const raw =
         e instanceof Error ? e.message : String(e) || i18n.global.t("home.quickPrepareFailed");
+      options.onError?.(raw);
       if (/err_ytdlp_not_installed/.test(raw)) {
         const statusStore = useStatusStore();
         statusStore.showYtdlpSetupModal = true;
       } else if (/Could not copy.*cookie database/i.test(raw)) {
-        showErrorDialog(raw);
+        if (!options.silent) showErrorDialog(raw);
       } else if (/sign in|cookies/i.test(raw)) {
-        window.$message.warning(i18n.global.t("cookie.verificationDesc"));
-        const statusStore = useStatusStore();
-        statusStore.showCookieModal = true;
+        if (!options.silent) {
+          window.$message.warning(i18n.global.t("cookie.verificationDesc"));
+          const statusStore = useStatusStore();
+          statusStore.showCookieModal = true;
+        }
       } else if (!options.silent) {
         showErrorDialog(raw);
       }
       return null;
     } finally {
-      fetching.value = false;
+      activeFetchCount.value = Math.max(0, activeFetchCount.value - 1);
     }
   };
 

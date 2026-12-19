@@ -66,7 +66,15 @@
   },
   "pending": {
     "empty": "No pending items",
-    "goParse": "Parse a video"
+    "goParse": "Parse a video",
+    "bulkBarTitle": "Bulk Control ({count} items)",
+    "applyToAll": "Apply to All",
+    "appliedToAll": "Applied preset to {count} pending items",
+    "downloadAll": "Download All ({count})",
+    "downloadAllSuccess": "Queued {count} items for download",
+    "downloadAllPartial": "Queued {queued} items, {failed} skipped/failed",
+    "clearAll": "Clear All",
+    "maxQualityKeep": "Keep current"
   },
   "detail": {
     "videoLink": "Video URL",

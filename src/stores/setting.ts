@@ -164,6 +164,18 @@ export const useSettingStore = defineStore(
     /** 在任务栏显示下载进度 */
     const showTaskbarProgress = ref(true);
 
+    /** 批量解析并发数（1~8，默认 3） */
+    const batchConcurrency = ref(3);
+
+    /** 批量导入时自动跳过已在下载列表或解析历史中的链接 */
+    const batchSkipExisting = ref(true);
+
+    /** 批量快速下载时跳过预解析，直接推入下载队列 */
+    const batchInstantQueue = ref(false);
+
+    /** 提取链接时移除单条 YouTube 观看链接附带的 list/index 上下文参数 */
+    const batchNormalizeYoutubeWatch = ref(false);
+
     return {
       locale,
       themeMode,
@@ -235,6 +247,10 @@ export const useSettingStore = defineStore(
       youtubePoToken,
       youtubeVisitorData,
       showTaskbarProgress,
+      batchConcurrency,
+      batchSkipExisting,
+      batchInstantQueue,
+      batchNormalizeYoutubeWatch,
     };
   },
   {

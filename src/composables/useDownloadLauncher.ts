@@ -128,6 +128,58 @@ export const useDownloadLauncher = () => {
     await downloadStore.updateTask(task);
   };
 
+  const verifyFfmpegAndTemplate = async (
+    requiresFfmpeg: boolean,
+    isPlaylist: boolean,
+    preparingTaskId?: string,
+  ): Promise<{ outputTemplate: string } | DownloadLaunchResult> => {
+    if (requiresFfmpeg) {
+      try {
+        const status = await invoke<FfmpegStatus>("get_ffmpeg_status");
+        if (!status.installed || !status.runnable) {
+          statusStore.showFfmpegSetupModal = true;
+          if (preparingTaskId) await markPreparationError(preparingTaskId);
+          return "missing-ffmpeg";
+        }
+      } catch {
+        statusStore.showFfmpegSetupModal = true;
+        if (preparingTaskId) await markPreparationError(preparingTaskId);
+        return "missing-ffmpeg";
+      }
+    }
+
+    const outputTemplate = composeOutputTemplate(
+      settingStore.outputTemplate,
+      settingStore.filenamePrefix,
+      settingStore.filenameSuffix,
+      isPlaylist && settingStore.playlistSubfolders,
+    );
+    // 非法文件名模板直接拦截，避免发给 yt-dlp 后报晦涩的格式错误
+    const templateError = validateOutputTemplate(outputTemplate);
+    if (templateError) {
+      window.$message.error(
+        t(TEMPLATE_ERROR_KEYS[templateError.code], { char: templateError.char }),
+      );
+      if (preparingTaskId) await markPreparationError(preparingTaskId);
+      return "failed";
+    }
+    return { outputTemplate };
+  };
+
+  const submitTask = async (
+    task: DownloadTask,
+    preparingTaskId?: string,
+  ): Promise<DownloadLaunchResult> => {
+    const result = await downloadStore.addTask(task, preparingTaskId);
+    if (result === "failed") {
+      const failedTask = downloadStore.tasks.find((candidate) => candidate.id === task.id);
+      if (failedTask?.status === "error") {
+        window.$message.error(failedTask.error || t("detail.startDownloadFailed"));
+      }
+    }
+    return result === "preparing" ? "failed" : result;
+  };
+
   const launchDownload = async (
     item: PendingItem,
     preparingTaskId?: string,
@@ -169,38 +221,12 @@ export const useDownloadLauncher = () => {
       Boolean(item.remuxFormat && item.remuxFormat !== "auto") ||
       item.startTime != null ||
       item.endTime != null;
-    if (requiresFfmpeg) {
-      try {
-        const status = await invoke<FfmpegStatus>("get_ffmpeg_status");
-        if (!status.installed || !status.runnable) {
-          statusStore.showFfmpegSetupModal = true;
-          if (preparingTaskId) await markPreparationError(preparingTaskId);
-          return "missing-ffmpeg";
-        }
-      } catch {
-        statusStore.showFfmpegSetupModal = true;
-        if (preparingTaskId) await markPreparationError(preparingTaskId);
-        return "missing-ffmpeg";
-      }
-    }
+
+    const checked = await verifyFfmpegAndTemplate(requiresFfmpeg, item.isPlaylist, preparingTaskId);
+    if (typeof checked === "string") return checked;
 
     const taskId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const { cookieFile, cookieBrowser } = await videoStore.getCookieArgs();
-    const outputTemplate = composeOutputTemplate(
-      settingStore.outputTemplate,
-      settingStore.filenamePrefix,
-      settingStore.filenameSuffix,
-      item.isPlaylist && settingStore.playlistSubfolders,
-    );
-    // 非法文件名模板直接拦截，避免发给 yt-dlp 后报晦涩的格式错误
-    const templateError = validateOutputTemplate(outputTemplate);
-    if (templateError) {
-      window.$message.error(
-        t(TEMPLATE_ERROR_KEYS[templateError.code], { char: templateError.char }),
-      );
-      if (preparingTaskId) await markPreparationError(preparingTaskId);
-      return "failed";
-    }
     const params = {
       url: item.url,
       downloadDir: settingStore.downloadDir,
@@ -211,7 +237,7 @@ export const useDownloadLauncher = () => {
       cookieFile,
       cookieBrowser,
       proxy: settingStore.proxy || null,
-      outputTemplate,
+      outputTemplate: checked.outputTemplate,
       concurrentFragments: settingStore.concurrentFragments || null,
       noOverwrites: settingStore.noOverwrites,
       embedSubs: item.embedSubs,
@@ -255,15 +281,104 @@ export const useDownloadLauncher = () => {
       params,
     };
 
-    const result = await downloadStore.addTask(task, preparingTaskId);
-    if (result === "failed") {
-      const failedTask = downloadStore.tasks.find((candidate) => candidate.id === taskId);
-      if (failedTask?.status === "error") {
-        window.$message.error(failedTask.error || t("detail.startDownloadFailed"));
-      }
-    }
-    return result === "preparing" ? "failed" : result;
+    return submitTask(task, preparingTaskId);
   };
 
-  return { createPreparingTask, markPreparationError, launchDownload };
+  /**
+   * 跳过元数据预解析，直接按快速预设将 URL 推入下载队列（适合超大批量链接极速入队）。
+   */
+  const launchDirectUrl = async (url: string): Promise<DownloadLaunchResult> => {
+    if (!settingStore.downloadDir) {
+      window.$message.warning(t("detail.setDownloadDirFirst"));
+      return "missing-directory";
+    }
+
+    const downloadMode = settingStore.quickDownloadMode;
+    const maxHeight = downloadMode === "audio" ? null : settingStore.quickMaxHeight || null;
+    const preferredFps = downloadMode === "audio" ? null : settingStore.quickPreferredFps || null;
+    const extractAudio = downloadMode === "audio";
+    const requiresFfmpeg =
+      (downloadMode === "default" && Boolean(maxHeight) && !settingStore.quickNoMerge) ||
+      extractAudio ||
+      settingStore.quickEmbedThumbnail ||
+      settingStore.quickEmbedMetadata ||
+      settingStore.quickEmbedChapters ||
+      settingStore.quickSponsorblockRemove ||
+      Boolean(settingStore.quickRecodeFormat) ||
+      Boolean(settingStore.quickRemuxFormat && settingStore.quickRemuxFormat !== "auto");
+
+    const checked = await verifyFfmpegAndTemplate(requiresFfmpeg, false);
+    if (typeof checked === "string") return checked;
+
+    const taskId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const { cookieFile, cookieBrowser } = await videoStore.getCookieArgs();
+    const formatParts: string[] = [];
+    if (downloadMode === "audio") {
+      formatParts.push(t("detail.audioOnly"));
+    } else {
+      if (maxHeight) formatParts.push(`${maxHeight}p`);
+      if (preferredFps) formatParts.push(`${preferredFps}fps`);
+      if (downloadMode === "video") formatParts.push(t("detail.videoOnly"));
+    }
+
+    const task: DownloadTask = {
+      id: taskId,
+      url,
+      title: url,
+      thumbnail: "",
+      formatLabel: formatParts.join(" ") || t("detail.defaultQuality"),
+      status: "queued",
+      percent: 0,
+      speed: "",
+      eta: "",
+      downloaded: "",
+      total: "",
+      logs: [],
+      createdAt: Date.now(),
+      params: {
+        url,
+        downloadDir: settingStore.downloadDir,
+        downloadMode,
+        videoFormat: null,
+        videoHasAudio: false,
+        audioFormat: null,
+        cookieFile,
+        cookieBrowser,
+        proxy: settingStore.proxy || null,
+        outputTemplate: checked.outputTemplate,
+        concurrentFragments: settingStore.concurrentFragments || null,
+        noOverwrites: settingStore.noOverwrites,
+        embedSubs: false,
+        embedThumbnail: settingStore.quickEmbedThumbnail,
+        writeThumbnail: settingStore.quickWriteThumbnail,
+        writeDescription: settingStore.quickWriteDescription,
+        embedMetadata: settingStore.quickEmbedMetadata,
+        embedChapters: settingStore.quickEmbedChapters,
+        sponsorblockRemove: settingStore.quickSponsorblockRemove,
+        extractAudio,
+        audioConvertFormat: null,
+        noMerge: settingStore.quickNoMerge,
+        recodeFormat: settingStore.quickRecodeFormat || null,
+        remuxFormat: settingStore.quickRemuxFormat || null,
+        limitRate: settingStore.quickLimitRate || null,
+        ffmpegArgs: settingStore.quickFfmpegArgs || null,
+        customArgs: settingStore.quickCustomArgs || settingStore.defaultCustomArgs || null,
+        titleRegex: settingStore.titleRegex || null,
+        titleReplacement: settingStore.titleRegex ? settingStore.titleReplacement : null,
+        subtitles: [],
+        startTime: null,
+        endTime: null,
+        forceKeyframesAtCuts: false,
+        noPlaylist: false,
+        playlistItems: null,
+        liveFromStart: false,
+        maxHeight,
+        preferredFps,
+      },
+    };
+
+    return submitTask(task);
+  };
+
+  return { createPreparingTask, markPreparationError, launchDownload, launchDirectUrl };
 };

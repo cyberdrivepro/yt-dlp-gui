@@ -1,7 +1,13 @@
 import { defineStore } from "pinia";
 import { useSettingStore } from "@/stores/setting";
 import { getCodecKey, selectPreferredAudioFormat } from "@/utils/formats";
-import type { FetchedVideoData, PendingItem, VideoFormat, VideoInfo } from "@/types";
+import type {
+  BulkPendingPreset,
+  FetchedVideoData,
+  PendingItem,
+  VideoFormat,
+  VideoInfo,
+} from "@/types";
 
 const generateId = () => `pd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -126,16 +132,59 @@ export const usePendingStore = defineStore("pending", () => {
   );
 
   /**
-   * 将解析出的视频数据加入待下载项列表，并将其激活为当前编辑项
+   * 将解析出的视频数据加入待下载项列表，按需激活为当前编辑项
    *
    * @param data 解析出的视频数据
+   * @param options 是否将该项设为当前激活标签页（默认 true）
    * @returns 新增待下载项的唯一 ID
    */
-  const add = (data: FetchedVideoData): string => {
+  const add = (data: FetchedVideoData, options: { activate?: boolean } = {}): string => {
     const item = createPendingItem(data);
     items.value.push(item);
-    activeId.value = item.id;
+    if (options.activate !== false || !activeId.value) {
+      activeId.value = item.id;
+    }
     return item.id;
+  };
+
+  /**
+   * 批量移除指定 ID 列表的待下载项，并维持合理的当前激活标签页
+   *
+   * @param ids 待移除项 ID 列表
+   */
+  const removeMany = (ids: readonly string[]): void => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    items.value = items.value.filter((item) => !idSet.has(item.id));
+    if (activeId.value && !items.value.some((item) => item.id === activeId.value)) {
+      activeId.value = items.value[0]?.id ?? "";
+    }
+  };
+
+  /**
+   * 将统一的质量与后处理预设批量应用到所有待下载项
+   *
+   * @param preset 批量预设参数
+   */
+  const applyPresetToAll = (preset: BulkPendingPreset): void => {
+    const settingStore = useSettingStore();
+    for (const item of items.value) {
+      item.downloadMode = preset.downloadMode;
+      if (preset.downloadMode !== "audio" && preset.maxHeight != null && preset.maxHeight > 0) {
+        item.selectedVideoFormat = selectVideoFormat(
+          item.videoFormats,
+          settingStore.preferredVideoCodec,
+          preset.maxHeight,
+        );
+      }
+      item.embedSubs = preset.embedSubs;
+      item.embedThumbnail = preset.embedThumbnail;
+      item.embedMetadata = preset.embedMetadata;
+      item.sponsorblockRemove = preset.sponsorblockRemove;
+      item.extractAudio = preset.extractAudio;
+      item.audioConvertFormat = preset.audioConvertFormat;
+      item.remuxFormat = preset.remuxFormat;
+    }
   };
 
   /**
@@ -208,6 +257,8 @@ export const usePendingStore = defineStore("pending", () => {
     activeItem,
     add,
     remove,
+    removeMany,
+    applyPresetToAll,
     refresh,
     clear,
   };

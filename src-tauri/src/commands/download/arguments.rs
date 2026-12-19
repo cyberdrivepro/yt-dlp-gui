@@ -21,7 +21,8 @@ pub(super) fn requires_ffmpeg(params: &DownloadParams) -> bool {
             || params
                 .audio_format
                 .as_deref()
-                .is_some_and(|format| format.contains('+'))))
+                .is_some_and(|format| format.contains('+'))
+            || params.max_height.is_some()))
         || requires_audio_extraction(params)
         || params.embed_subs
         || params.embed_thumbnail
@@ -162,6 +163,12 @@ fn build_format_selector_args(params: &DownloadParams) -> Vec<String> {
                     return vec!["-f".to_string(), vf.clone()];
                 }
             }
+            if let Some(max_height) = params.max_height.filter(|&height| height > 0) {
+                return vec![
+                    "-f".to_string(),
+                    format!("bestvideo[height<={max_height}]/best[height<={max_height}]/bestvideo/best"),
+                ];
+            }
             vec!["-f".to_string(), "bestvideo/best".to_string()]
         }
         "audio" => {
@@ -207,12 +214,23 @@ fn build_format_selector_args(params: &DownloadParams) -> Vec<String> {
                     }
                 }
                 (None, None) if params.no_merge => {
-                    vec![
-                        "-f".to_string(),
-                        "bestvideo/best[vcodec!=none],bestaudio".to_string(),
-                    ]
+                    let selector = if let Some(max_height) = params.max_height.filter(|&h| h > 0) {
+                        format!("bestvideo[height<={max_height}]/best[height<={max_height}][vcodec!=none],bestaudio")
+                    } else {
+                        "bestvideo/best[vcodec!=none],bestaudio".to_string()
+                    };
+                    vec!["-f".to_string(), selector]
                 }
-                _ => Vec::new(),
+                (None, None) => {
+                    if let Some(max_height) = params.max_height.filter(|&h| h > 0) {
+                        vec![
+                            "-f".to_string(),
+                            format!("bestvideo[height<={max_height}]+bestaudio/best[height<={max_height}]/bestvideo+bestaudio/best"),
+                        ]
+                    } else {
+                        Vec::new()
+                    }
+                }
             }
         }
     }
@@ -260,6 +278,18 @@ pub(super) fn build_download_args(
 
     // 格式选择
     args.extend(build_format_args(params));
+    if params.download_mode != "audio"
+        && !explicitly_extracts_audio(params)
+        && params
+            .video_format
+            .as_deref()
+            .is_none_or(str::is_empty)
+    {
+        if let Some(fps) = params.preferred_fps.filter(|&fps| fps > 0) {
+            args.push("-S".to_string());
+            args.push(format!("fps:{fps}"));
+        }
+    }
 
     // 代理
     if let Some(ref proxy) = params.proxy {
@@ -730,7 +760,32 @@ mod ffmpeg_requirement_tests {
             no_playlist: false,
             playlist_items: None,
             live_from_start: false,
+            max_height: None,
+            preferred_fps: None,
         }
+    }
+
+    #[test]
+    fn direct_max_height_builds_bounded_selector_and_requires_ffmpeg_for_merge() {
+        let mut value = params();
+        value.video_format = None;
+        value.audio_format = None;
+        value.max_height = Some(1080);
+        assert_eq!(
+            build_format_args(&value),
+            [
+                "-f",
+                "bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo+bestaudio/best"
+            ]
+        );
+        assert!(requires_ffmpeg(&value));
+
+        value.download_mode = "video".into();
+        assert_eq!(
+            build_format_args(&value),
+            ["-f", "bestvideo[height<=1080]/best[height<=1080]/bestvideo/best"]
+        );
+        assert!(!requires_ffmpeg(&value));
     }
 
     #[test]

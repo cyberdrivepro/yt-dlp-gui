@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { isValidUrl } from "@/utils/validate";
+import { extractUrlsFromText } from "@/utils/massLinks";
 import { useVideoStore } from "@/stores/video";
 import { createPendingItem, usePendingStore } from "@/stores/pending";
 import { useHistoryStore } from "@/stores/history";
@@ -23,25 +24,21 @@ const batchInput = ref("");
 const batchParsing = ref(false);
 const showQuickSettings = ref(false);
 const fastPlaylist = ref(false);
-const BATCH_LIMIT = 50;
+const pendingBatchAutoStart = ref(false);
+const massBatchRef = ref<{ startRun: () => Promise<void> } | null>(null);
 
-/**
- * 从多行或空格分隔的文本中提取并去重有效网址
- *
- * @param sourceText 输入的文本内容
- * @returns 提取到的有效 URL 字符串列表
- */
+watch(massBatchRef, (panel) => {
+  if (panel && pendingBatchAutoStart.value) {
+    pendingBatchAutoStart.value = false;
+    void panel.startRun();
+  }
+});
+
 const extractUrls = (sourceText: string): string[] =>
-  Array.from(
-    new Set(
-      sourceText
-        .split(/\s+/)
-        .map((item) => item.trim())
-        .filter(isValidUrl),
-    ),
-  );
+  extractUrlsFromText(sourceText, {
+    normalizeYouTubeWatch: settingStore.batchNormalizeYoutubeWatch,
+  }).urls;
 
-const batchUrls = computed(() => extractUrls(batchInput.value));
 const isBusy = computed(() => videoStore.fetching || batchParsing.value);
 
 const historyIndex = ref(-1);
@@ -209,10 +206,21 @@ const applyExternalImport = (routeQuery: Record<string, unknown>): void => {
     const mergedUrls = Array.from(new Set([...existingUrls, ...importedUrls]));
     batchInput.value = mergedUrls.join("\n");
     window.$message.success(translate("home.batchPasted", { count: importedUrls.length }));
+    if (routeQuery.autoDownload === "1") {
+      settingStore.homeDownloadBehavior = "quick";
+      if (massBatchRef.value) {
+        void massBatchRef.value.startRun();
+      } else {
+        pendingBatchAutoStart.value = true;
+      }
+    }
   } else {
     settingStore.homeMode = "standard";
     url.value = importedUrls[0];
     historyIndex.value = -1;
+    if (routeQuery.autoDownload === "1") {
+      settingStore.homeDownloadBehavior = "quick";
+    }
     handleSearch();
   }
 };
@@ -303,84 +311,6 @@ const handleSearch = async (): Promise<void> => {
     await markPreparationError(preparingTaskId);
   }
 };
-
-/**
- * 批量解析去重后的链接列表（逐项顺序解析以防瞬时占用过多系统进程）
- *
- * @returns Promise<void>
- */
-const handleBatchSearch = async (): Promise<void> => {
-  const targetUrls = batchUrls.value;
-  if (targetUrls.length === 0) {
-    window.$message.warning(translate("home.batchEmpty"));
-    return;
-  }
-  if (targetUrls.length > BATCH_LIMIT) {
-    window.$message.warning(translate("home.batchLimit", { count: BATCH_LIMIT }));
-    return;
-  }
-  if (!ensureQuickDownloadConfigured()) return;
-
-  const quick = settingStore.homeDownloadBehavior === "quick";
-  const fastPlaylistMode = !quick && fastPlaylist.value;
-  batchParsing.value = true;
-  let succeededCount = 0;
-  let incompleteCount = 0;
-  const preparingTasks = new Map<string, string>();
-  if (quick) {
-    for (const targetUrl of targetUrls) {
-      preparingTasks.set(targetUrl, await createPreparingTask(targetUrl));
-    }
-  }
-  if (preparingTasks.size > 0) await router.push({ name: "downloads" });
-
-  try {
-    for (const targetUrl of targetUrls) {
-      const fetchedData = await videoStore.fetchVideoInfo(targetUrl, {
-        silent: true,
-        fastPlaylist: fastPlaylistMode,
-        customArgs: quick
-          ? settingStore.quickCustomArgs || settingStore.defaultCustomArgs
-          : settingStore.defaultCustomArgs,
-      });
-      if (fetchedData) {
-        historyStore.add(targetUrl, fetchedData.videoInfo.title);
-        if (await handleParsedData(fetchedData, quick, preparingTasks.get(targetUrl))) {
-          succeededCount += 1;
-          if (fetchedData.playlistIncomplete) incompleteCount += 1;
-        }
-      } else {
-        const preparingTaskId = preparingTasks.get(targetUrl);
-        if (preparingTaskId) await markPreparationError(preparingTaskId);
-      }
-    }
-  } finally {
-    batchParsing.value = false;
-  }
-
-  if (succeededCount > 0) {
-    if (incompleteCount > 0) {
-      window.$message.warning(
-        translate("home.batchWithIncompletePlaylists", {
-          succeeded: succeededCount - incompleteCount,
-          partial: incompleteCount,
-          failed: targetUrls.length - succeededCount,
-        }),
-      );
-    } else {
-      window.$message.success(
-        translate("home.batchComplete", {
-          succeeded: succeededCount,
-          failed: targetUrls.length - succeededCount,
-        }),
-      );
-    }
-    batchInput.value = "";
-    if (!quick) router.push({ name: "pending" });
-  } else {
-    window.$message.error(translate("home.batchAllFailed"));
-  }
-};
 </script>
 
 <template>
@@ -465,46 +395,17 @@ const handleBatchSearch = async (): Promise<void> => {
             </div>
           </div>
 
-          <div v-else key="batch" class="input-panel">
-            <n-input
-              v-model:value="batchInput"
-              type="textarea"
-              :placeholder="$t('home.batchPlaceholder')"
-              :autosize="{ minRows: 3, maxRows: 3 }"
-              :disabled="isBusy"
-              @keydown.ctrl.enter.prevent="handleBatchSearch"
+          <div v-else key="batch" class="input-panel is-batch-panel">
+            <MassBatchPanel
+              ref="massBatchRef"
+              v-model:batch-input="batchInput"
+              v-model:fast-playlist="fastPlaylist"
+              :disabled="videoStore.fetching"
+              @settings="showQuickSettings = true"
+              @open-pending="router.push({ name: 'pending' })"
+              @open-downloads="router.push({ name: 'downloads' })"
+              @running-change="batchParsing = $event"
             />
-
-            <div class="submit-row">
-              <div class="submit-left">
-                <DownloadBehaviorControls
-                  v-model="settingStore.homeDownloadBehavior"
-                  @settings="showQuickSettings = true"
-                />
-              </div>
-
-              <n-button
-                type="primary"
-                strong
-                secondary
-                round
-                :loading="batchParsing"
-                :disabled="batchUrls.length === 0 || isBusy"
-                @click="handleBatchSearch"
-              >
-                <template #icon>
-                  <n-icon>
-                    <icon-mdi-download v-if="settingStore.homeDownloadBehavior === 'quick'" />
-                    <icon-mdi-magnify v-else />
-                  </n-icon>
-                </template>
-                {{
-                  settingStore.homeDownloadBehavior === "quick"
-                    ? $t("common.download")
-                    : $t("home.parseBatch", { count: batchUrls.length })
-                }}
-              </n-button>
-            </div>
           </div>
         </Transition>
       </div>
@@ -627,8 +528,7 @@ const handleBatchSearch = async (): Promise<void> => {
 }
 
 .search-view {
-  height: 100%;
-  min-height: 300px;
+  min-height: max(100%, 300px);
   padding-bottom: 40px;
 
   .hero-logo {
@@ -652,13 +552,15 @@ const handleBatchSearch = async (): Promise<void> => {
   width: 100%;
   max-width: 500px;
   height: 88px;
-  transition-property: height;
-  transition-duration: 180ms;
-  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transition:
+    max-width 180ms cubic-bezier(0.2, 0, 0, 1),
+    height 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .input-stage.is-batch {
-  height: 132px;
+  max-width: 700px;
+  height: auto;
+  min-height: 180px;
 }
 
 .input-panel {
@@ -667,6 +569,11 @@ const handleBatchSearch = async (): Promise<void> => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+
+  &.is-batch-panel {
+    position: relative;
+    inset: auto;
+  }
 }
 
 .submit-row {

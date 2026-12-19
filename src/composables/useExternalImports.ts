@@ -69,11 +69,21 @@ export const useExternalImports = () => {
     if (request.downloadDir) {
       settingStore.downloadDir = request.downloadDir;
     }
-    if (request.url) {
-      router.push({
-        name: "home",
-        query: { url: request.url, _t: String(Date.now()) },
-      });
+    const cliUrls =
+      request.urls && request.urls.length > 0 ? request.urls : request.url ? [request.url] : [];
+    if (cliUrls.length > 0) {
+      const query: Record<string, string> = {
+        url: cliUrls[0],
+        _t: String(Date.now()),
+      };
+      if (cliUrls.length > 1) {
+        query.urls = JSON.stringify(cliUrls);
+        query.mode = "batch";
+      }
+      if (request.autoDownload) {
+        query.autoDownload = "1";
+      }
+      router.push({ name: "home", query });
     }
   };
 

@@ -45,4 +45,6 @@ export const normalizeTaskParams = (params?: Partial<DownloadTaskParams>): Downl
   noPlaylist: Boolean(params?.noPlaylist),
   playlistItems: params?.playlistItems ?? null,
   liveFromStart: Boolean(params?.liveFromStart),
+  maxHeight: params?.maxHeight ?? null,
+  preferredFps: params?.preferredFps ?? null,
 });

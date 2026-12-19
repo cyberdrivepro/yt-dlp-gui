@@ -154,4 +154,8 @@ pub struct DownloadParams {
     pub playlist_items: Option<String>,
     /// 从开始下载直播流（--live-from-start）
     pub live_from_start: bool,
+    /// Optional height cap when queueing directly without pre-selecting a format ID.
+    pub max_height: Option<u32>,
+    /// Optional preferred frame rate hint when queueing directly.
+    pub preferred_fps: Option<u32>,
 }

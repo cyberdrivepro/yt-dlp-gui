@@ -5,6 +5,8 @@ export type HomeDownloadBehavior = "pending" | "quick";
 
 export interface CliOpenRequest {
   url: string | null;
+  urls?: string[];
+  autoDownload?: boolean;
   cookieFile: string | null;
   downloadDir: string | null;
 }
@@ -187,6 +189,10 @@ export interface DownloadTaskParams {
   playlistItems: string | null;
   /** 从开始下载直播流 */
   liveFromStart: boolean;
+  /** Direct-queue maximum height cap when format ID is not pre-resolved */
+  maxHeight?: number | null;
+  /** Direct-queue preferred FPS hint when format ID is not pre-resolved */
+  preferredFps?: number | null;
 }
 
 export interface DownloadTask {
@@ -455,4 +461,38 @@ export interface HwAccelOption {
 export interface AvailableVideoEncoders {
   hwAccels: HwAccelOption[];
   encoders: string[];
+}
+
+export type MassLinkStatus =
+  | "pending"
+  | "parsing"
+  | "ready"
+  | "queued"
+  | "failed"
+  | "skipped"
+  | "cancelled";
+
+export interface MassLinkItem {
+  url: string;
+  status: MassLinkStatus;
+  title?: string;
+  error?: string;
+}
+
+export interface MassExtractResult {
+  urls: string[];
+  totalMatches: number;
+  duplicatesRemoved: number;
+}
+
+export interface BulkPendingPreset {
+  downloadMode: "default" | "video" | "audio";
+  maxHeight: number | null;
+  embedSubs: boolean;
+  embedThumbnail: boolean;
+  embedMetadata: boolean;
+  sponsorblockRemove: boolean;
+  extractAudio: boolean;
+  audioConvertFormat: string;
+  remuxFormat: string;
 }

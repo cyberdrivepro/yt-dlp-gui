@@ -78,6 +78,7 @@ declare module 'vue' {
     IconMdiToolbox: typeof import('~icons/mdi/toolbox')['default']
     IconMdiTranslate: typeof import('~icons/mdi/translate')['default']
     IconMdiVideoOutline: typeof import('~icons/mdi/video-outline')['default']
+    MassBatchPanel: typeof import('./src/components/home/MassBatchPanel.vue')['default']
     MigrationModal: typeof import('./src/components/MigrationModal.vue')['default']
     NAlert: typeof import('naive-ui')['NAlert']
     NAvatar: typeof import('naive-ui')['NAvatar']
